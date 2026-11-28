@@ -100,3 +100,109 @@ test("bibliothèques du kit : valeurs de contrôle", async () => {
   const r = vm.runInContext("(() => { const r = rtpH264(h264Nals(au)[2].data, { seq: 65535, timestamp: 90000, ssrc: 1, mtu: 1400 }); return [r.packets.length, r.packets[0][13] >> 6, r.packets[2][13] >> 6, r.packets[2][1] >> 7, r.seq].join(); })()", ctx);
   assert.equal(r, "3,2,1,1,2"); // 3 fragments, début, fin, marqueur sur le dernier, numéro qui boucle
 });
+
+// ---- contrat 2 : écoute TCP (écran qui se connecte au téléphone, Kove), Wi-Fi tardif, écritures BLE à l'arrêt ----
+
+const SVC = "0000e0ff-3c17-d293-8e48-14fe2e4da212", CHR = "0000ffe1-0000-1000-8000-00805f9b34fb";
+const KOVE_MANIFEST = { api: 2, id: "org.test.kove", name: "Kove test", version: "1.0.0", author: "Test",
+  screen: { main: "moto.js", wifi: { tcp: [17818, 15456, 15457] }, bluetooth: { ble: { [SVC]: [CHR] } } } };
+const KIT = await import("./dashlink.mjs");
+const { Broker, manifestOf, consentLines } = KIT;
+const manifest = (o) => manifestOf(new Map([["manifest.json", Buffer.from(JSON.stringify(o))], ["moto.js", Buffer.from("")]]));
+
+test("contrat 2 : règles de l'écoute TCP, du diagnostic BLE et de l'arrêt", () => {
+  const m = manifest(KOVE_MANIFEST);
+  assert.ok(consentLines(m).some((l) => l.includes("Accepter les connexions") && l.includes("15456, 15457, 17818")));
+  assert.throws(() => manifest({ ...KOVE_MANIFEST, api: 3 }), /1 ou 2/);
+  const bike = { wifi: { address: "192.168.10.2", prefix: 24 }, bluetooth: "00:11:22:33:44:55", gateway: "192.168.10.1" };
+  const b = new Broker(m, [], bike);
+  const one = (a) => { const r = b.handle([a], 0); return r.ok[0] ?? r.refused[0]; };
+  assert.equal(one({ type: "open", channel: "ctl", kind: "tcp", server: true, localPort: 17818 }).localPort, 17818);
+  assert.match(one({ type: "open", channel: "x", kind: "tcp", server: true, localPort: 17818 }), /déjà en écoute/);
+  assert.match(one({ type: "open", channel: "x", kind: "tcp", server: true, localPort: 80 }), /non déclaré/);
+  assert.match(one({ type: "open", channel: "x", kind: "tcp", server: true, localPort: 15456, host: "192.168.10.1" }), /localPort/);
+  one({ type: "close", channel: "ctl" });
+  assert.equal(one({ type: "open", channel: "ctl", kind: "tcp", server: true, localPort: 17818 }).server, true);
+  assert.match(new Broker(manifest({ ...KOVE_MANIFEST, api: 1 }), [], bike).handle([{ type: "open", channel: "c", kind: "tcp", server: true, localPort: 17818 }], 0).refused[0], /contrat 2/);
+  assert.match(new Broker(m, [], { bluetooth: "00:11:22:33:44:55" }).handle([{ type: "open", channel: "c", kind: "tcp", server: true, localPort: 17818 }], 0).refused[0], /network/);
+  // inspect accepté avec un manifeste seulement BLE.
+  const ble = manifest({ ...KOVE_MANIFEST, screen: { main: "moto.js", bluetooth: { ble: { [SVC]: [CHR] } } } });
+  assert.equal(new Broker(ble, [], { bluetooth: "00:11:22:33:44:55" }).handle([{ type: "inspect" }], 0).ok[0].type, "inspect");
+  // Arrêt : envois et 4 écritures BLE au plus.
+  one({ type: "open", channel: "g", kind: "ble" });
+  const w = { type: "bleWrite", channel: "g", service: SVC, characteristic: CHR, data: { b64: "AQ==" } };
+  assert.deepEqual(b.handleStop([w, w, w, w, w, { type: "log", text: "x" }], 0).ok.map((c) => c.type), ["bleWrite", "bleWrite", "bleWrite", "bleWrite"]);
+});
+
+test("contrat 2 : rejeu d'un écran qui se connecte au téléphone après le Bluetooth", () => {
+  const dir = path.join(tmp, "kove");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify(KOVE_MANIFEST));
+  // Pilote minimal : BLE d'abord, écoute à l'arrivée du Wi-Fi, écho du battement, « Mirror OFF » à l'arrêt.
+  fs.writeFileSync(path.join(dir, "moto.js"), `
+    const S = "${SVC}", C = "${CHR}";
+    globalThis.dashlinkModule = { onEvent(evs) { const out = [];
+      for (const e of evs) {
+        if (e.type === "start") out.push({ type: "open", channel: "g", kind: "ble", mtu: 512 });
+        if (e.type === "network" && e.joined) out.push({ type: "open", channel: "ctl", kind: "tcp", server: true, localPort: 17818 });
+        if (e.type === "opened" && e.channel === "ctl") out.push({ type: "log", text: "écran " + e.host + ":" + e.port });
+        if (e.type === "recv" && e.channel === "ctl") out.push({ type: "send", channel: "ctl", data: e.data });
+        if (e.type === "stop") out.push({ type: "bleWrite", channel: "g", service: S, characteristic: C, data: new Uint8Array([0x7b, 0x7d]), response: false });
+      } return out; } };`);
+  const cap = path.join(tmp, "kove.txt");
+  fs.writeFileSync(cap, "# passerelle: 192.168.10.1\n# mtu: 512\n0\t<\tg\t7b7d\n#! 400 Wi-Fi rejoint : 192.168.10.2/24\n900\t<\tctl\t020100000000\n1900\t<\tctl\t020100000000\n");
+  const r = run("replay", dir, cap);
+  assert.match(r, /rejoint après le démarrage/);
+  assert.match(r, /Wi-Fi rejoint : 192\.168\.10\.20\/24/);
+  assert.match(r, /écoute ctl sur 192\.168\.10\.20:17818/);
+  assert.match(r, /l'écran 192\.168\.10\.1:\d+ se connecte à ctl/);
+  assert.match(r, /info écran 192\.168\.10\.1:\d+/);
+  assert.equal((r.match(/→ ctl {2}020100000000/g) ?? []).length, 2); // écho de chaque battement
+  assert.match(r, /→ g 0000ffe1 {2}7b7d/); // écriture BLE du lot d'arrêt
+  assert.doesNotMatch(r, /REFUSÉ/);
+  assert.match(r, /Module resté en marche/);
+});
+
+test("import pcap : liaison nommée par le port du téléphone quand l'écran ouvre la connexion", () => {
+  const recs = [];
+  const tcp = (src, dst, sp, dp, flags, pl, ms) => {
+    const t = Buffer.alloc(20); t.writeUInt16BE(sp, 0); t.writeUInt16BE(dp, 2); t[12] = 5 << 4; t[13] = flags;
+    const ip = Buffer.alloc(20); ip[0] = 0x45; ip.writeUInt16BE(40 + pl.length, 2); ip[8] = 64; ip[9] = 6; Buffer.from(src).copy(ip, 12); Buffer.from(dst).copy(ip, 16);
+    const eth = Buffer.concat([Buffer.alloc(12), Buffer.from([8, 0]), ip, t, pl]);
+    const h = Buffer.alloc(16); h.writeUInt32LE(1_700_000_000, 0); h.writeUInt32LE(ms * 1000, 4); h.writeUInt32LE(eth.length, 8); h.writeUInt32LE(eth.length, 12);
+    recs.push(h, eth);
+  };
+  const scr = [192, 168, 10, 1], phone = [192, 168, 10, 2];
+  tcp(scr, phone, 51234, 17818, 0x02, Buffer.alloc(0), 0); // SYN de l'écran vers le téléphone
+  tcp(phone, scr, 17818, 51234, 0x12, Buffer.alloc(0), 1); // SYN-ACK
+  tcp(scr, phone, 51234, 17818, 0x18, Buffer.from([2, 1, 0, 0, 0, 0]), 2);
+  tcp(phone, scr, 17818, 51234, 0x18, Buffer.from([2, 1, 0, 0, 0, 0]), 3);
+  const g = Buffer.alloc(24); g.writeUInt32LE(0xa1b2c3d4, 0); g.writeUInt16LE(2, 4); g.writeUInt16LE(4, 6); g.writeUInt32LE(65535, 16); g.writeUInt32LE(1, 20);
+  const f = path.join(tmp, "kove.pcap"), out = path.join(tmp, "kove-import.txt");
+  fs.writeFileSync(f, Buffer.concat([g, ...recs]));
+  run("import", f, out);
+  const lines = fs.readFileSync(out, "utf8").split("\n").filter((l) => l && !l.startsWith("#")).map((l) => l.split("\t").slice(1).join(" "));
+  assert.deepEqual(lines, ["< tcp-17818 020100000000", "> tcp-17818 020100000000"]);
+});
+
+test("contrat 2 : QR code de l'écran (screen.detect.qr), mêmes lectures que l'appli", () => {
+  const { readQr } = KIT;
+  const qr = { prefix: ["http://g.thinkerride.com?", "https://g.thinkerride.com?", ""], fields: ["ssid", "password"],
+    keys: { ssid: "ssid", password: "pwd" }, ignore: ["http://g.thinkerride.com/download"], bluetoothName: "ssid" };
+  const m = manifest({ ...KOVE_MANIFEST, screen: { ...KOVE_MANIFEST.screen, detect: { bluetoothName: ["CQKY"], qr } } });
+  const want = { ssid: "CQKY_123456789", password: "12345678", wpa3: false, bluetoothName: "CQKY_123456789" };
+  assert.deepEqual(readQr(m.screen.qr, "http://g.thinkerride.com?CQKY_123456789&12345678&ap=1"), want);
+  assert.deepEqual(readQr(m.screen.qr, "CQKY_123456789&12345678&ap=1"), want);
+  assert.deepEqual(readQr(m.screen.qr, "?ssid=CQKY_123456789&pwd=12345678&ap=1"), want);
+  assert.equal(readQr(m.screen.qr, "?ssid=CQKY_1&pwd=ab%20cd%25efgh&ap=1").password, "ab cd%efgh");
+  assert.throws(() => readQr(m.screen.qr, "http://g.thinkerride.com/download"), /appli de la marque/);
+  assert.throws(() => readQr(m.screen.qr, "CQKY_1&court"), /mot de passe/);
+  assert.throws(() => manifest({ ...KOVE_MANIFEST, api: 1, screen: { ...KOVE_MANIFEST.screen, detect: { qr } } }), /contrat 2/);
+  assert.throws(() => manifest({ ...KOVE_MANIFEST, screen: { ...KOVE_MANIFEST.screen, detect: { qr: { prefix: [""], fields: ["password"] } } } }), /SSID/);
+  // Ligne de commande : ce que le développeur vérifie avant de publier.
+  const dir = path.join(tmp, "kove-qr");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify({ ...KOVE_MANIFEST, screen: { ...KOVE_MANIFEST.screen, detect: { qr } } }));
+  fs.writeFileSync(path.join(dir, "moto.js"), "globalThis.dashlinkModule = { onEvent() { return []; } };");
+  assert.match(run("qr", dir, "CQKY_123456789&12345678&ap=1"), /Wi-Fi « CQKY_123456789 », mot de passe de 8 caractères.*\n.*sous le nom « CQKY_123456789 »/);
+});

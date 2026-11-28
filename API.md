@@ -1,4 +1,8 @@
-# Référence de l'API des modules DashLink (api 1)
+# Référence de l'API des modules DashLink (api 1 et 2)
+
+`"api": 2` ajoute, pour les écrans qui se connectent au téléphone (Kove) : l'écoute TCP, le Wi-Fi rejoint
+après le démarrage (événement `network`) et les écritures BLE à l'arrêt. Un module `"api": 1` tourne toujours
+comme avant ; DashLink refuse un `api` plus récent que lui.
 
 Types exacts : [types/dashlink.d.ts](types/dashlink.d.ts). Guide pas à pas : [README.md](README.md).
 
@@ -31,7 +35,8 @@ Types exacts : [types/dashlink.d.ts](types/dashlink.d.ts). Guide pas à pas : [R
 | `screen` | Pilote d'écran : script `main`, et au moins une liaison déclarée (8 ports au plus par type) |
 | `screen.wifi` | `udp`, `tcp` : ports ; `lowLatency`, `multicast` (vrais par défaut) : à `false`, DashLink lâche le Wi-Fi faible latence ou le verrou multicast pendant que ton module tourne, pour essayer |
 | `screen.bluetooth` | `rfcomm` : UUID des services (8 au plus) ; `channels` : canaux RFCOMM ouverts par numéro, 1 à 30 (8 au plus) ; `ble` : `{ "<service>": ["<caractéristique>", …] }`, 8 services et 16 caractéristiques par service au plus |
-| `screen.detect` | Ce qui reconnaît l'écran : `bluetoothName` (débuts de noms Bluetooth), `wifiName` (débuts de noms de Wi-Fi), `service` (UUID annoncés). DashLink met ton pilote en tête du catalogue, « Fait pour ta moto », chez les motards dont la moto correspond |
+| `screen.detect` | Ce qui reconnaît l'écran : `bluetoothName` (débuts de noms Bluetooth), `wifiName` (débuts de noms de Wi-Fi), `service` (UUID annoncés). DashLink met ton pilote en tête du catalogue, « Fait pour ta moto », chez les motards dont la moto correspond, et s'en sert pour chercher l'écran à portée (Bluetooth) |
+| `screen.detect.qr` | Api 2 : format du QR code de connexion affiché par l'écran ; DashLink le lit et règle le Wi-Fi (et l'appareil Bluetooth) sans saisie. Voir « QR code de l'écran » |
 | `screen.frames` | Images du guidage : 16 à 1920 pixels de côté, 1 à 30 images/s, formats `h264`, `rgba`, `jpeg` |
 | `cockpit` | Cockpit : `main` (HTML du téléphone, sans script), `script` (logique, facultatif), `bike` (HTML pour l'écran de la moto, facultatif) |
 
@@ -82,9 +87,10 @@ Disponible : JavaScript standard (`Math`, `JSON`, `Date`, `BigInt`, `TextEncoder
 | `ride` | voir ci-dessous | Environ chaque seconde |
 | `timer` | `id` | Échéance d'une minuterie |
 | `refused` | `reasons` | Actions du lot précédent refusées, avec la raison |
-| `stop` | | Arrêt demandé : dernières trames de politesse (seuls les `send` sont exécutés) |
-| `opened` | `channel` | Liaison ouverte (pilote d'écran) |
-| `closed` | `channel`, `error?`, `errorClass?`, `step?`, `cause?`, `ms?`, `bond?` | Liaison perdue ou jamais ouverte. `step` : `connect`, `accept`, `read` ou `write` ; `errorClass` et `cause` : l'exception d'Android telle quelle ; `ms` : durée de la tentative ; `bond` : appairage à ce moment (Bluetooth) |
+| `stop` | | Arrêt demandé : dernières trames de politesse (seuls les `send` sont exécutés, et 4 `bleWrite` au plus en api 2, envoyés avant que DashLink coupe le Bluetooth) |
+| `opened` | `channel`, `host?`, `port?` | Liaison ouverte (pilote d'écran). Écoute TCP : à la connexion de l'écran, avec son adresse |
+| `network` | `joined`, `address?`, `prefix?`, `broadcast?`, `gateway?`, `ssid?` | Api 2, module qui déclare Bluetooth et Wi-Fi : il démarre en Bluetooth seul (`start` sans adresse), DashLink cherche le Wi-Fi en continu et l'annonce ici quand il est rejoint ; `joined: false` quand il est perdu (les liaisons Wi-Fi sont alors fermées) |
+| `closed` | `channel`, `error?`, `errorClass?`, `step?`, `cause?`, `ms?`, `bond?`, `replaced?` | Liaison perdue ou jamais ouverte (écoute TCP sans écran dans le délai : `step: "accept"` ; écran reconnecté : `replaced: true`, puis `opened`). `step` : `connect`, `accept`, `read` ou `write` ; `errorClass` et `cause` : l'exception d'Android telle quelle ; `ms` : durée de la tentative ; `bond` : appairage à ce moment (Bluetooth) |
 | `ble` | `channel`, `op`, `status`, … | BLE : `op: "services"` à l'ouverture (table GATT complète de l'écran, `mtu`), puis le résultat de chaque `bleRead` (`data`), `bleWrite`, `bleNotify`. `status` : code GATT d'Android (0 = réussi) |
 | `bond` | `state`, `previous`, `reason?`, `error?` | Appairage Bluetooth : `none`, `bonding`, `bonded` (après `pair`, ou quand il change) |
 | `device` | `address`, `name`, `bond`, `deviceType`, `majorClass?`, `deviceClass?`, `uuids`, `sdp?`, `adapterOn?`, `error?` | Fiche de l'appareil Bluetooth choisi (après `inspect`) ; `sdp: true` quand ses services viennent d'être relus sur l'appareil |
@@ -133,6 +139,7 @@ Disponible : JavaScript standard (`Math`, `JSON`, `Date`, `BigInt`, `TextEncoder
 |---|---|---|
 | `{type:'open', channel, kind:'udp', localPort?, broadcast?}` | Socket UDP sur le Wi-Fi de l'écran | `localPort` : 0 ou déclaré |
 | `{type:'open', channel, kind:'tcp', host, port}` | Connexion TCP | `host` dans le réseau de l'écran, `port` déclaré |
+| `{type:'open', channel, kind:'tcp', server:true, localPort, acceptTimeoutMs?}` | Api 2 : le téléphone écoute sur son adresse dans le Wi-Fi de l'écran ; `opened` quand l'écran s'y connecte. L'écoute reste ouverte : une reconnexion remplace l'ancienne | `localPort` déclaré (`screen.wifi.tcp`), une écoute par port, ni `host` ni `port` ; seule la passerelle du Wi-Fi est acceptée ; `acceptTimeoutMs` 1 000 à 600 000 (60 000 par défaut) ; Wi-Fi rejoint |
 | `{type:'open', channel, kind:'rfcomm', uuid, secure?, server?}` | Bluetooth RFCOMM avec l'appareil choisi. `secure` (vrai par défaut) : liaison chiffrée ; `server` : le téléphone annonce le service et attend que la moto s'y connecte (60 s, seule la moto choisie est acceptée) | UUID déclaré |
 | `{type:'open', channel, kind:'rfcomm', rfcommChannel, secure?}` | RFCOMM par numéro de canal, pour les écrans qui n'annoncent pas leur service | Canal déclaré (`screen.bluetooth.channels`) |
 | `{type:'open', channel, kind:'ble', mtu?, priority?}` | BLE, le téléphone se connecte à l'écran choisi ; `mtu` 23 à 517 ; `priority` `low`, `balanced`, `high` | Services déclarés (`screen.bluetooth.ble`) |
@@ -216,8 +223,40 @@ qui suit « Navigation ». Elle montre :
 
 ## Bluetooth : mener la connexion
 
-Le motard choisit sa moto parmi les appareils appairés (Atelier › Bluetooth de la moto) ; ton module ne voit et
-ne touche que celui-là. Un écran seulement Bluetooth (rien sous `screen.wifi`) démarre ton module sans Wi-Fi.
+Le motard choisit sa moto (Moto › Modules, sous ton pilote, ou Atelier › Bluetooth de la moto) parmi les
+appareils appairés, ou parmi les écrans trouvés à portée : DashLink mène lui-même une recherche BLE de 20 s,
+filtrée par `screen.detect` (services annoncés, débuts de noms), pour les écrans qui ne sont jamais appairés
+(GATT sans appairage). L'adresse retenue est gardée : les connexions suivantes se font sans recherche. Ton module
+ne voit et ne touche que cet appareil ; `start.bike.bluetooth` vaut `true` qu'il soit appairé ou non. Un écran
+seulement Bluetooth (rien sous `screen.wifi`) démarre ton module sans Wi-Fi.
+
+### QR code de l'écran (api 2)
+
+Si l'écran affiche un QR code de connexion, décris son format sous `screen.detect.qr` : le motard le prend en
+photo depuis DashLink, qui enregistre le Wi-Fi et, si le nom Bluetooth de l'écran est son SSID, cherche cet
+écran à portée et le choisit sans liste. Le mot de passe reste dans DashLink : ton module ne le voit jamais.
+
+```json
+"detect": { "bluetoothName": ["CQKY"], "qr": {
+  "prefix": ["http://g.thinkerride.com?", ""],
+  "fields": ["ssid", "password"],
+  "keys": { "ssid": "ssid", "password": "pwd" },
+  "ignore": ["http://g.thinkerride.com/download"],
+  "bluetoothName": "ssid"
+} }
+```
+
+| Clé | Sens |
+|---|---|
+| `prefix` | Débuts acceptés (8 au plus) ; `""` accepte un jeton brut. Le plus long qui correspond est retiré, puis un `?` |
+| `fields` | Champs positionnels séparés par `&`, dans l'ordre : `ssid`, `password`, `-` (ignoré) |
+| `keys` | Champs `clé=valeur` : nom de la clé du SSID et du mot de passe ; ils passent avant les positionnels |
+| `ignore` | Débuts des QR codes à refuser avec un message clair (lien de l'appli de la marque) |
+| `bluetoothName` | `"ssid"` : le nom Bluetooth de l'écran est son SSID |
+| `wpa3` | `true` si le Wi-Fi de l'écran est en WPA3 (WPA2 par défaut) |
+
+Les valeurs avec `%` sont décodées comme une URL. SSID de 1 à 32 caractères, mot de passe de 8 à 63. Vérifie ton
+format avec `node tools/dashlink.mjs qr <dossier> "<texte du QR code>"`.
 
 Quand ça ne marche pas, tout remonte :
 - l'événement `closed`, avec l'étape et l'exception d'Android ;
@@ -268,5 +307,9 @@ Une ligne par paquet, `#` pour les métadonnées :
 1260	>	cmd	0016000200000000…      envoyé par le module sur « cmd »
 ```
 
-Temps en millisecondes depuis le début, octets en hexadécimal. Les gros envois (vidéo) sont tronqués
+Temps en millisecondes depuis le début, octets en hexadécimal. En-têtes lus par le rejeu : `ssid`,
+`passerelle` (adresse de l'écran, 192.168.1.1 par défaut), `mtu` (BLE). Api 2 : le Wi-Fi est annoncé
+(`network`) à la ligne de journal `#! <ms> Wi-Fi rejoint`, sinon juste avant le premier paquet hors
+Bluetooth ; une écoute TCP s'ouvre (`opened`) au premier paquet de l'écran sur sa liaison. À l'import d'une
+capture réseau, une connexion ouverte par l'écran prend le nom du port du téléphone (`tcp-17818`). Les gros envois (vidéo) sont tronqués
 (`…taille`) : le rejeu ne renvoie que ce que l'écran a envoyé.

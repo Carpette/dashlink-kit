@@ -11,6 +11,8 @@
  *                                                           compare la même session prise sur deux téléphones
  *   node tools/dashlink.mjs import  <btsnoop|pcap> <capture.txt> [--ecran <ip>]
  *                                                           journal Bluetooth ou capture réseau → capture DashLink
+ *   node tools/dashlink.mjs qr      <dossier> <texte du QR code>
+ *                                                           ce que DashLink lit du QR code de l'écran (screen.detect.qr)
  *
  * Le module tourne ici dans un contexte JavaScript vierge (ni réseau, ni minuteries, ni fichiers), avec les
  * mêmes événements, les mêmes actions et les mêmes règles que dans l'appli. L'appli reste la référence :
@@ -82,7 +84,7 @@ function manifestOf(files) {
   const raw = files.get("manifest.json") ?? fail("manifest.json absent de la racine du dossier");
   let o;
   try { o = JSON.parse(raw.toString("utf8")); } catch (e) { fail("manifest.json illisible : " + e.message); }
-  if (o.api !== 1) fail("« api » : 1 attendu");
+  if (o.api !== 1 && o.api !== 2) fail("« api » : 1 ou 2 (2 : écoute TCP, Wi-Fi rejoint après le démarrage, écritures BLE à l'arrêt)");
   if (!ID.test(o.id ?? "")) fail("« id » : 3 à 64 caractères, minuscules, chiffres, points et tirets (ex. org.toi.mon-ecran)");
   if (!VERSION.test(o.version ?? "")) fail("« version » : x.y.z (ex. 1.0.0)");
   for (const [k, n] of [["name", 40], ["author", 60]]) if (!String(o[k] ?? "").trim() || String(o[k]).length > n) fail(`« ${k} » : obligatoire, ${n} caractères au plus`);
@@ -113,6 +115,7 @@ function manifestOf(files) {
     if (screen.ble.size > 8) fail("« screen.bluetooth.ble » : 8 services au plus");
     if (s.detect) for (const key of ["bluetoothName", "wifiName"]) for (const n of s.detect[key] ?? []) if (String(n).trim().length < 2 || String(n).trim().length > 32) fail(`« screen.detect.${key} » : 2 à 32 caractères`);
     for (const u of s.detect?.service ?? []) if (!UUID.test(u)) fail(`« screen.detect.service » : UUID invalide « ${u} »`);
+    if (s.detect?.qr) screen.qr = qrOf(s.detect.qr, o.api);
     if (screen.channels.size > 8 || ![...screen.channels].every((c) => Number.isInteger(c) && c >= 1 && c <= 30)) fail("« screen.bluetooth.channels » : 8 canaux au plus, de 1 à 30");
     if (s.frames) {
       const f = s.frames;
@@ -133,9 +136,45 @@ function manifestOf(files) {
   return { ...o, permissions: [...new Set(perms)], screen, cockpit };
 }
 
+// ---- QR code de l'écran (contrat 2, screen.detect.qr) : mêmes règles que ModuleManifest.Qr ----------------
+
+const QR_FIELDS = ["ssid", "password", "-"];
+function qrOf(q, api) {
+  if (api < 2) fail("« screen.detect.qr » : contrat 2 (« api »: 2)");
+  const list = (k, max, min, len) => { const a = q[k] ?? []; if (!Array.isArray(a) || a.length > max || !a.every((x) => typeof x === "string" && x.length >= min && x.length <= len)) fail(`« screen.detect.qr.${k} » : ${max} textes au plus, de ${min} à ${len} caractères`); return a; };
+  const prefixes = list("prefix", 8, 0, 200), fields = list("fields", 8, 1, 16), ignore = list("ignore", 8, 1, 200);
+  if (!prefixes.length) fail("« screen.detect.qr.prefix » : au moins un début (\"\" : jeton brut)");
+  if (!fields.every((f) => QR_FIELDS.includes(f))) fail(`« screen.detect.qr.fields » : ${QR_FIELDS.join(", ")}`);
+  const keys = q.keys ?? {};
+  if (!Object.entries(keys).every(([k, v]) => (k === "ssid" || k === "password") && typeof v === "string" && v.length >= 1 && v.length <= 32)) fail("« screen.detect.qr.keys » : ssid, password → nom de 1 à 32 caractères");
+  if (!fields.includes("ssid") && !keys.ssid) fail("« screen.detect.qr » : où lire le SSID (fields ou keys)");
+  if (q.bluetoothName !== undefined && q.bluetoothName !== "ssid") fail("« screen.detect.qr.bluetoothName » : \"ssid\" (nom Bluetooth égal au SSID) ou absent");
+  return { prefixes, fields, keys, ignore, bluetoothIsSsid: q.bluetoothName === "ssid", wpa3: q.wpa3 === true };
+}
+
+/** Lit le texte d'un QR code comme l'appli ; lève une erreur en clair si ce n'est pas le bon. */
+function readQr(qr, text) {
+  const t = text.trim(), low = t.toLowerCase();
+  if (qr.ignore.some((p) => low.startsWith(p.toLowerCase()))) throw new Error("Ce QR code mène à l'appli de la marque : cherche celui de la connexion, dans le menu de l'écran");
+  const prefix = [...qr.prefixes].sort((a, b) => b.length - a.length).find((p) => low.startsWith(p.toLowerCase()));
+  if (prefix === undefined) throw new Error("Ce QR code n'est pas celui de l'écran de ta moto");
+  const rest = t.slice(prefix.length).replace(/^\?/, "");
+  const parts = rest.split("&").filter(Boolean);
+  const dec = (v) => { if (!v.includes("%")) return v; try { return decodeURIComponent(v.replace(/\+/g, " ")); } catch { return v; } };
+  const keyed = Object.fromEntries(parts.filter((x) => x.includes("=")).map((x) => [x.slice(0, x.indexOf("=")), dec(x.slice(x.indexOf("=") + 1))]));
+  const positional = parts.filter((x) => !x.includes("=")).map(dec);
+  const field = (f) => (qr.keys[f] !== undefined && keyed[qr.keys[f]] !== undefined ? keyed[qr.keys[f]] : qr.fields.indexOf(f) >= 0 ? positional[qr.fields.indexOf(f)] : undefined);
+  const ssid = (field("ssid") ?? "").trim(), password = field("password") ?? "";
+  const ctl = /[\u0000-\u001f\u007f-\u009f]/;
+  if (ssid.length < 1 || ssid.length > 32 || ctl.test(ssid)) throw new Error("QR code sans nom de réseau Wi-Fi lisible");
+  if (password.length < 8 || password.length > 63 || ctl.test(password)) throw new Error("QR code sans mot de passe Wi-Fi lisible (8 à 63 caractères)");
+  return { ssid, password, wpa3: qr.wpa3, bluetoothName: qr.bluetoothIsSsid ? ssid : null };
+}
+
 function consentLines(m) {
   const out = m.permissions.map((p) => "Voir ou faire : " + PERMS[p]);
   if (m.screen?.udp.size || m.screen?.tcp.size) out.push("Parler à l'écran Wi-Fi de ta moto (seulement le réseau que tu choisiras, jamais internet)");
+  if (m.api >= 2 && m.screen?.tcp.size) out.push(`Accepter les connexions de l'écran de ta moto sur les ports ${[...m.screen.tcp].sort((a, b) => a - b).join(", ")}, seulement depuis son Wi-Fi`);
   if (m.screen?.rfcomm.size || m.screen?.channels.size || m.screen?.ble.size) out.push("Parler à l'écran Bluetooth de ta moto (seulement l'appareil que tu choisiras)");
   if (m.screen?.ble.size) out.push(`Lire et écrire ${[...m.screen.ble.values()].reduce((n, c) => n + c.size, 0)} caractéristiques Bluetooth basse consommation de cet écran, et rien d'autre`);
   if (m.screen?.frames) out.push("Recevoir l'image du guidage à afficher sur la moto (elle montre la carte autour de toi)");
@@ -254,7 +293,7 @@ const int = (h) => h.split(".").reduce((a, x) => ((a << 8) | +x) >>> 0, 0);
 class Broker {
   constructor(m, granted, bike) {
     this.m = m; this.granted = new Set(granted); this.bike = bike;
-    this.kinds = new Map(); this.timers = new Set(); this.lastSay = -1e9; this.lastReport = -1e9; this.lastCommand = -1e9; this.lastBike = -1e9;
+    this.kinds = new Map(); this.listening = new Map(); this.timers = new Set(); this.stopWrites = 0; this.lastSay = -1e9; this.lastReport = -1e9; this.lastCommand = -1e9; this.lastBike = -1e9;
   }
   inSubnet(h) {
     const w = this.bike.wifi; need(w, "aucun Wi-Fi de moto choisi");
@@ -266,6 +305,14 @@ class Broker {
   bytes(d) {
     if (d && typeof d.b64 === "string") return Buffer.from(d.b64, "base64");
     need(false, "« data » : Uint8Array attendu"); return null;
+  }
+  /** Liaison fermée côté DashLink (perte de l'écran, du Wi-Fi) : elle ne compte plus. */
+  closed(ch) { this.kinds.delete(ch); this.listening.delete(ch); }
+  /** Lot rendu à « stop » : seuls les envois partent, dont 4 écritures BLE au plus (comme l'appli). */
+  handleStop(actions, now) {
+    this.stopWrites = 0;
+    const r = this.handle(actions, now);
+    return { ok: r.ok.filter((c) => c.type === "send" || (c.type === "bleWrite" && ++this.stopWrites <= 4)), refused: r.refused };
   }
   handle(actions, now) {
     const ok = [], refused = [];
@@ -288,6 +335,17 @@ class Broker {
         need(!this.kinds.has(ch), `liaison « ${ch} » déjà ouverte`);
         need(this.kinds.size < L.channels, `${L.channels} liaisons au plus`);
         if (o.kind === "udp") { need(this.bike.wifi, "aucun Wi-Fi de moto choisi"); const lp = o.localPort ?? 0; need(lp === 0 || s.udp.has(lp), `port local ${lp} non déclaré (screen.wifi.udp)`); }
+        else if (o.kind === "tcp" && o.server) {
+          need(this.m.api >= 2, "« server » : contrat 2 (« api »: 2 au manifeste)");
+          need(this.bike.wifi, "Wi-Fi de la moto pas encore rejoint (attends l'événement « network »)");
+          need(o.host === undefined && o.port === undefined, "écoute : « localPort » seulement, ni « host » ni « port »");
+          need(s.tcp.has(o.localPort), `port local ${o.localPort} non déclaré (screen.wifi.tcp)`);
+          need(![...this.listening.values()].includes(o.localPort), `port ${o.localPort} déjà en écoute`);
+          need(o.acceptTimeoutMs === undefined || (o.acceptTimeoutMs >= 1000 && o.acceptTimeoutMs <= 600_000), "« acceptTimeoutMs » : de 1 000 à 600 000 ms");
+          this.listening.set(ch, o.localPort);
+          this.kinds.set(ch, "tcp");
+          return { type, channel: ch, kind: "tcp", server: true, localPort: o.localPort, acceptTimeoutMs: o.acceptTimeoutMs ?? 60_000 };
+        }
         else if (o.kind === "tcp") { this.inSubnet(o.host); need(s.tcp.has(o.port), `port TCP ${o.port} non déclaré (screen.wifi.tcp)`); }
         else if (o.kind === "rfcomm") {
           need(this.bike.bluetooth, "aucun appareil Bluetooth de moto choisi");
@@ -323,11 +381,11 @@ class Broker {
         return { type, channel: ch, service: svc, characteristic: chr, data, response: o.response !== false };
       }
       case "pair": case "inspect":
-        need(this.bike.bluetooth && (s.rfcomm.size || s.channels.size), `« ${type} » : aucun appareil Bluetooth de moto choisi (ou screen.bluetooth non déclaré)`);
+        need(this.bike.bluetooth && (s.rfcomm.size || s.channels.size || s.ble.size), `« ${type} » : aucun appareil Bluetooth de moto choisi (ou screen.bluetooth non déclaré)`);
         need(now - (this.lastBt ?? -1e9) >= 2000, "« pair » et « inspect » : un toutes les 2 s au plus");
         this.lastBt = now;
         return { type, sdp: !!o.sdp };
-      case "close": { const ch = this.name(o.channel, "channel"); need(this.kinds.delete(ch), `liaison « ${ch} » non ouverte`); return { type, channel: ch }; }
+      case "close": { const ch = this.name(o.channel, "channel"); need(this.kinds.delete(ch), `liaison « ${ch} » non ouverte`); this.listening.delete(ch); return { type, channel: ch }; }
       case "timer": {
         const id = this.name(o.id, "id");
         if (o.cancel) { this.timers.delete(id); return { type, id, cancel: true }; }
@@ -496,6 +554,10 @@ function fromPcap(b, screen) {
     }
   }
   const ips = [];
+  // Connexion TCP : le port de service est celui que vise le SYN. Quand l'écran se connecte au téléphone
+  // (Kove), son port à lui est éphémère : la liaison prend le nom du port du téléphone.
+  const flow = (a, ap, b2, bp) => (a < b2 || (a === b2 && ap < bp) ? `${a}:${ap}-${b2}:${bp}` : `${b2}:${bp}-${a}:${ap}`);
+  const service = new Map();
   for (const f of frames) {
     let o = { 1: 14, 113: 16, 276: 20, 101: 0, 228: 0 }[f.link];
     if (o === undefined) continue;
@@ -506,10 +568,13 @@ function fromPcap(b, screen) {
     const tl = Math.min(ip.readUInt16BE(2), ip.length), l4 = ip.subarray(ihl, tl);
     let sp, dp, pl;
     if (proto === 17 && l4.length >= 8) { sp = l4.readUInt16BE(0); dp = l4.readUInt16BE(2); pl = l4.subarray(8); }
-    else if (proto === 6 && l4.length >= 20) { sp = l4.readUInt16BE(0); dp = l4.readUInt16BE(2); pl = l4.subarray((l4[12] >> 4) * 4); }
+    else if (proto === 6 && l4.length >= 20) {
+      sp = l4.readUInt16BE(0); dp = l4.readUInt16BE(2); pl = l4.subarray((l4[12] >> 4) * 4);
+      if ((l4[13] & 0x12) === 0x02) service.set(flow(src, sp, dst, dp), { to: dst, port: dp }); // SYN seul : ouverture
+    }
     else continue;
     if (!pl.length) continue;
-    ips.push({ t: f.t, src, dst, sp, dp, udp: proto === 17, pl });
+    ips.push({ t: f.t, src, dst, sp, dp, udp: proto === 17, pl, svc: proto === 6 ? service.get(flow(src, sp, dst, dp)) : undefined });
   }
   // L'écran : celui qu'on désigne, sinon la passerelle habituelle (adresse en .1), sinon le plus bavard.
   if (!screen) {
@@ -518,7 +583,7 @@ function fromPcap(b, screen) {
   }
   const t0 = ips[0]?.t ?? 0;
   return { screen, packets: ips.filter((x) => x.src === screen || x.dst === screen).map((x) => {
-    const incoming = x.src === screen, port = incoming ? x.sp : x.dp;
+    const incoming = x.src === screen, port = x.svc ? x.svc.port : incoming ? x.sp : x.dp;
     return { t: x.t - t0, incoming, channel: `${x.udp ? "udp" : "tcp"}-${port}`, data: x.pl };
   }) };
 }
@@ -605,38 +670,50 @@ const clock = (ms) => { const s = 12 * 3600 + Math.floor(ms / 1000); return [Mat
 function replay(dir, capFile, opts) {
   const { m, files } = check(dir);
   need(m.screen, "ce module n'a pas de pilote d'écran (« screen ») : rien à rejouer");
-  const { meta, packets } = parseCapture(fs.readFileSync(capFile, "utf8"));
+  const { meta, packets, journal } = parseCapture(fs.readFileSync(capFile, "utf8"));
   const incoming = packets.filter((p) => p.incoming && p.data);
   const granted = m.permissions.filter((p) => p !== "position");
-  const bike = { wifi: { address: "192.168.1.20", prefix: 24 }, bluetooth: m.screen.rfcomm.size || m.screen.channels.size || m.screen.ble.size ? "00:11:22:33:44:55" : null, gateway: "192.168.1.1", ssid: meta.ssid ?? "REJEU" };
+  // Passerelle et MTU lus dans la capture s'ils y sont (en-têtes « # passerelle: » et « # mtu: »).
+  const gateway = ipv4(meta.passerelle ?? meta.gateway ?? "") ? (meta.passerelle ?? meta.gateway) : "192.168.1.1";
+  const mtu = Math.min(517, Math.max(23, Number(meta.mtu) || 23));
+  const address = gateway.replace(/\.\d+$/, gateway.endsWith(".20") ? ".21" : ".20");
+  const wifi = { address, prefix: 24 }, hasWifi = m.screen.udp.size || m.screen.tcp.size;
+  const hasBt = m.screen.rfcomm.size || m.screen.channels.size || m.screen.ble.size;
+  // Contrat 2 avec Bluetooth : le module démarre sans Wi-Fi, qui arrive ensuite (« network »), comme dans l'appli.
+  const early = m.api >= 2 && hasBt && hasWifi;
+  const bike = { wifi: early ? null : wifi, bluetooth: hasBt ? "00:11:22:33:44:55" : null, gateway: early ? null : gateway, ssid: meta.ssid ?? "REJEU" };
   const out = (s) => console.log(s);
   out(`Rejeu de ${path.basename(capFile)} : ${incoming.length} paquets de l'écran, ${packets.length - incoming.length} envoyés par le téléphone d'origine.`);
-  out(`Module ${m.id} ${m.version} · permissions : ${granted.join(", ") || "aucune"} · Wi-Fi 192.168.1.20/24, passerelle 192.168.1.1, SSID ${bike.ssid}\n`);
+  out(`Module ${m.id} ${m.version} (contrat ${m.api}) · permissions : ${granted.join(", ") || "aucune"} · Wi-Fi ${address}/24, passerelle ${gateway}, SSID ${bike.ssid}${early ? " (rejoint après le démarrage)" : ""}\n`);
   let now = 0;
   const box = new Sandbox(files.get(m.screen.main).toString("utf8"), m.screen.main, (l) => out(`${ts(now)} ⚠ ${l}`));
   const broker = new Broker(m, granted, bike);
   const timers = new Map(), open = new Set(), sent = {}, queue = [];
-  let refusedN = 0, frames = null, failure = null;
-  queue.push({ type: "start", api: 1, permissions: granted,
-    bike: { bluetooth: !!bike.bluetooth, address: bike.wifi.address, prefix: bike.wifi.prefix, broadcast: "192.168.1.255", gateway: bike.gateway, ssid: bike.ssid } });
-  const flush = () => {
+  /** Écoutes TCP : ouvertes (« opened ») juste avant le premier paquet de l'écran sur la liaison. */
+  const listening = new Set();
+  let refusedN = 0, frames = null, failure = null, peerPort = 40000;
+  const broadcast = address.replace(/\.\d+$/, ".255");
+  queue.push({ type: "start", api: m.api, permissions: granted,
+    bike: { bluetooth: !!bike.bluetooth, ...(bike.wifi ? { address, prefix: 24, broadcast, gateway } : {}), ssid: bike.ssid } });
+  const flush = (stopping = false) => {
     while (queue.length && !failure) {
       const batch = queue.splice(0, 256);
       let actions;
       try { actions = box.dispatch(batch); } catch (e) { failure = e.message; out(`${ts(now)} ✖ module arrêté : ${e.message}`); return; }
-      const r = broker.handle(actions, now);
+      const r = stopping ? broker.handleStop(actions, now) : broker.handle(actions, now);
       for (const x of r.refused) { refusedN++; out(`${ts(now)} REFUSÉ ${x}`); }
       if (r.refused.length) queue.push({ type: "refused", reasons: r.refused });
       for (const c of r.ok) {
-        if (c.type === "open") {
+        if (c.type === "open" && c.server) { listening.add(c.channel); out(`${ts(now)} écoute ${c.channel} sur ${address}:${c.localPort} (l'écran s'y connectera)`); }
+        else if (c.type === "open") {
           open.add(c.channel); queue.push({ type: "opened", channel: c.channel }); out(`${ts(now)} liaison ${c.channel} ouverte (${c.kind})`);
           // BLE simulé : la table ne contient que ce que le manifeste déclare (sur la moto, la vraie table GATT).
-          if (c.kind === "ble") queue.push({ type: "ble", channel: c.channel, op: "services", mtu: 23, services: [...m.screen.ble].map(([uuid, cs]) => ({ uuid, characteristics: [...cs].map((u) => ({ uuid: u, properties: ["read", "write", "notify"], descriptors: [] })) })) });
+          if (c.kind === "ble") queue.push({ type: "ble", channel: c.channel, op: "services", mtu, services: [...m.screen.ble].map(([uuid, cs]) => ({ uuid, characteristics: [...cs].map((u) => ({ uuid: u, properties: ["read", "write", "notify"], descriptors: [] })) })) });
         }
         else if (c.type === "bleWrite") { sent[c.channel] = (sent[c.channel] ?? 0) + 1; if (!opts.quiet) out(`${ts(now)} → ${c.channel} ${c.characteristic.slice(0, 8)}  ${hexOf(c.data, opts.full ? 1e9 : 48)}`); queue.push({ type: "ble", channel: c.channel, op: "write", service: c.service, characteristic: c.characteristic, status: 0 }); }
         else if (c.type === "bleRead" || c.type === "bleNotify") queue.push({ type: "ble", channel: c.channel, op: c.type === "bleRead" ? "read" : "notify", service: c.service, characteristic: c.characteristic, status: 0, ...(c.type === "bleRead" ? { data64: "" } : {}) });
         else if (c.type === "send") { sent[c.channel] = (sent[c.channel] ?? 0) + 1; if (!opts.quiet) out(`${ts(now)} → ${c.channel}${c.host ? " " + c.host + ":" + c.port : ""}  ${hexOf(c.data, opts.full ? 1e9 : 48)}`); }
-        else if (c.type === "close") { open.delete(c.channel); out(`${ts(now)} liaison ${c.channel} fermée`); }
+        else if (c.type === "close") { open.delete(c.channel); listening.delete(c.channel); out(`${ts(now)} liaison ${c.channel} fermée`); }
         else if (c.type === "timer") { if (c.cancel) timers.delete(c.id); else timers.set(c.id, { due: now + c.ms, period: c.repeat ? c.ms : 0 }); }
         else if (c.type === "frames") { frames = c.stop ? null : c; out(`${ts(now)} images ${c.stop ? "arrêtées" : `demandées : ${c.width}×${c.height}, ${c.fps}/s, ${c.format}`}`); }
         else if (c.type === "log") out(`${ts(now)} ${c.level} ${c.text}`);
@@ -654,16 +731,37 @@ function replay(dir, capFile, opts) {
   const end = (incoming.at(-1)?.t ?? 0) + 3000;
   let nextRide = 0, i = 0;
   const t0 = incoming[0]?.t ?? 0;
+  // Wi-Fi rejoint (contrat 2) : à la ligne « Wi-Fi rejoint » du journal de la capture, sinon juste avant le
+  // premier paquet de l'écran hors Bluetooth, sinon au bout d'une seconde.
+  const btChannels = new Set(packets.filter((p) => /^(att-|rfcomm-|ble)/.test(p.channel)).map((p) => p.channel));
+  const joinedAt = !early ? Infinity : Math.max(1, (() => {
+    const j = journal.find((x) => /Wi-Fi rejoint/.test(x.text));
+    if (j) return j.t - t0 + 500;
+    const first = incoming.find((p) => !btChannels.has(p.channel) && !p.channel.startsWith("ble"));
+    return first ? first.t - t0 + 500 - 200 : 1000;
+  })());
+  let networkSent = !early;
   while (!failure) {
     const nextPkt = i < incoming.length ? incoming[i].t - t0 + 500 : Infinity;
     const nextTimer = Math.min(...[...timers.values()].map((t) => t.due), Infinity);
-    const next = Math.min(nextPkt, nextTimer, nextRide);
+    const next = Math.min(nextPkt, nextTimer, nextRide, networkSent ? Infinity : joinedAt);
     if (next > end - t0 + 500 || next === Infinity) break;
     now = next;
+    if (!networkSent && now >= joinedAt) {
+      networkSent = true; broker.bike = { ...bike, wifi, gateway };
+      out(`${ts(now)} Wi-Fi rejoint : ${address}/24, passerelle ${gateway}`);
+      queue.push({ type: "network", joined: true, address, prefix: 24, broadcast, gateway, ssid: bike.ssid });
+    }
     if (next === nextRide) { queue.push({ type: "ride", bikeLinked: true, time: Date.now(), clock: clock(now), gps: true, night: false, profile: "ROAD", speedKmh: 0, heading: 0 }); nextRide += 1000; }
     for (const [id, t] of [...timers]) if (t.due <= now) { queue.push({ type: "timer", id }); if (t.period) t.due += t.period; else { timers.delete(id); broker.timers.delete(id); } }
     while (i < incoming.length && incoming[i].t - t0 + 500 <= now) {
       const p = incoming[i++];
+      if (!open.has(p.channel) && listening.has(p.channel)) {
+        // L'écran se connecte à l'écoute du module : « opened » avec son adresse, puis ses octets.
+        open.add(p.channel); const port = peerPort++;
+        out(`${ts(now)} l'écran ${gateway}:${port} se connecte à ${p.channel}`);
+        queue.push({ type: "opened", channel: p.channel, host: gateway, port });
+      }
       if (!open.has(p.channel)) { out(`${ts(now)} ← ${p.channel} ignoré : liaison non ouverte par le module`); continue; }
       if (!opts.quiet) out(`${ts(now)} ← ${p.channel}  ${hexOf(p.data, opts.full ? 1e9 : 48)}`);
       queue.push({ type: "recv", channel: p.channel, host: bike.gateway, port: 0, data64: p.data.toString("base64") });
@@ -675,7 +773,7 @@ function replay(dir, capFile, opts) {
     }
     flush();
   }
-  if (!failure) { queue.push({ type: "stop" }); flush(); }
+  if (!failure) { queue.push({ type: "stop" }); flush(true); }
   const recorded = {};
   for (const p of packets.filter((p) => !p.incoming)) recorded[p.channel] = (recorded[p.channel] ?? 0) + 1;
   out(`\nBilan : ${i} paquets de l'écran rejoués. Envoyés par ton module : ${Object.entries(sent).map(([k, v]) => `${k} ${v}`).join(", ") || "aucun"} ` +
@@ -809,10 +907,14 @@ button{margin:8px 6px 0 0;padding:6px 10px;border-radius:8px;border:1px solid #4
 
 // ---- ligne de commande -----------------------------------------------------------------------
 
-const [cmd, dir, ...rest] = process.argv.slice(2);
-const usage = () => { console.log(fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(2, 17).map((l) => l.replace(/^ \* ?/, "")).join("\n")); process.exit(2); };
-if (!cmd || !dir) usage();
-try {
+export { Broker, Sandbox, check, manifestOf, consentLines, parseCapture, readQr };
+
+// Lancé en ligne de commande seulement (importé par un test : les fonctions ci-dessus, sans rien exécuter).
+const main = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const [cmd, dir, ...rest] = main ? process.argv.slice(2) : [];
+const usage = () => { console.log(fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(2, 19).map((l) => l.replace(/^ \* ?/, "")).join("\n")); process.exit(2); };
+if (main && (!cmd || !dir)) usage();
+if (main) try {
   if (cmd === "check") {
     const { m, files, total, warn } = check(dir);
     console.log(`✓ ${m.name} ${m.version} (${m.id}) de ${m.author} : ${files.size} fichiers, ${(total / 1024).toFixed(0)} Ko`);
@@ -833,6 +935,13 @@ try {
     if (!rest[0]) usage();
     const i = rest.indexOf("--ecran");
     process.exitCode = importCapture(dir, rest[0], { screen: i >= 0 ? rest[i + 1] : null });
+  } else if (cmd === "qr") {
+    if (!rest.length) usage();
+    const { m } = check(dir);
+    if (!m.screen?.qr) fail("pas de « screen.detect.qr » au manifeste");
+    const r = readQr(m.screen.qr, rest.join(" "));
+    console.log(`✓ Wi-Fi « ${r.ssid} », mot de passe de ${r.password.length} caractères (${r.wpa3 ? "WPA3" : "WPA2"}), gardé par DashLink, jamais donné au module`);
+    console.log(r.bluetoothName ? `  Écran Bluetooth cherché à portée sous le nom « ${r.bluetoothName} »` : "  Appareil Bluetooth : à choisir par le motard");
   } else if (cmd === "diff") {
     if (!rest[0]) usage();
     const opt = (k, d) => { const i = rest.indexOf(k); return i >= 0 ? rest[i + 1] : d; };

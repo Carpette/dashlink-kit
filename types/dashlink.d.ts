@@ -1,12 +1,12 @@
 /**
- * Types de l'API des modules DashLink (api 1). Facultatifs : ajoute `// @ts-check` et
+ * Types de l'API des modules DashLink (api 1 et 2). Facultatifs : ajoute `// @ts-check` et
  * `/// <reference path="../types/dashlink.d.ts" />` en tête de ton script pour l'aide de ton éditeur.
  */
 
 // ---- événements reçus par onEvent ------------------------------------------------------------
 
 /** Premier événement. `bike` : seulement pour un pilote d'écran (le réseau et l'appareil choisis par le motard). */
-interface StartEvent { type: "start"; api: 1; permissions: Permission[];
+interface StartEvent { type: "start"; api: 1 | 2; permissions: Permission[];
   bike?: { bluetooth: boolean; address?: string; prefix?: number; broadcast?: string; gateway?: string; ssid?: string } }
 /** Données du trajet, environ chaque seconde. Seulement les champs couverts par les permissions accordées. */
 interface RideEvent {
@@ -54,11 +54,15 @@ interface TimerEvent { type: "timer"; id: string }
 interface RefusedEvent { type: "refused"; reasons: string[] }
 interface StopEvent { type: "stop" }
 // Pilote d'écran
-interface OpenedEvent { type: "opened"; channel: string }
+/** `host`/`port` : l'écran qui s'est connecté à une écoute TCP (`server: true`, api 2). */
+interface OpenedEvent { type: "opened"; channel: string; host?: string; port?: number }
+/** Api 2 : Wi-Fi de la moto rejoint (ou perdu) après le démarrage, quand le module déclare aussi le Bluetooth. */
+interface NetworkEvent { type: "network"; joined: boolean; address?: string; prefix?: number; broadcast?: string; gateway?: string; ssid?: string }
 interface ClosedEvent {
   type: "closed"; channel: string; error?: string;
   /** Exception d'Android, telle quelle. */ errorClass?: string; cause?: string;
   step?: "connect" | "accept" | "read" | "write"; ms?: number; bond?: Bond;
+  /** Écoute TCP : l'écran s'est reconnecté, cette connexion est remplacée (un `opened` suit). */ replaced?: boolean;
 }
 type Bond = "none" | "bonding" | "bonded";
 interface BondEvent { type: "bond"; state: Bond; previous: Bond; reason?: number; error?: string }
@@ -83,7 +87,7 @@ interface DisplayEvent { type: "display"; phone: boolean; bike: { width: number;
 /** Bouton du guidon. */
 interface ButtonEvent { type: "button"; command: JoystickCommand }
 
-type DashLinkEvent = StartEvent | RideEvent | TimerEvent | RefusedEvent | StopEvent | OpenedEvent | ClosedEvent | RecvEvent | FrameEvent | TapEvent | DisplayEvent | ButtonEvent | BondEvent | DeviceEvent | BleEvent;
+type DashLinkEvent = StartEvent | RideEvent | TimerEvent | RefusedEvent | StopEvent | OpenedEvent | ClosedEvent | RecvEvent | FrameEvent | TapEvent | DisplayEvent | ButtonEvent | BondEvent | DeviceEvent | BleEvent | NetworkEvent;
 type Permission = "ride" | "guidance" | "position" | "voice" | "report" | "group" | "hazards" | "weather" | "stops" | "terrain" | "trip" | "media" | "contest" | "bikeData";
 
 // ---- actions renvoyées -------------------------------------------------------------------------
@@ -97,6 +101,8 @@ type DashLinkAction =
   // pilote d'écran
   | { type: "open"; channel: string; kind: "udp"; localPort?: number; broadcast?: boolean }
   | { type: "open"; channel: string; kind: "tcp"; host: string; port: number }
+  /** Api 2 : le téléphone écoute, l'écran se connecte (seule la passerelle du Wi-Fi de la moto est acceptée). */
+  | { type: "open"; channel: string; kind: "tcp"; server: true; localPort: number; acceptTimeoutMs?: number }
   | { type: "open"; channel: string; kind: "rfcomm"; uuid: string; secure?: boolean; server?: boolean }
   | { type: "open"; channel: string; kind: "rfcomm"; rfcommChannel: number; secure?: boolean }
   | { type: "open"; channel: string; kind: "ble"; mtu?: number; priority?: "low" | "balanced" | "high" }
