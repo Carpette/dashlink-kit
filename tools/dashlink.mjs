@@ -400,7 +400,10 @@ class Broker {
         need(o.width >= 16 && o.width <= f.maxWidth && o.height >= 16 && o.height <= f.maxHeight, `taille ${o.width}×${o.height} hors de screen.frames (${f.maxWidth}×${f.maxHeight} au plus)`);
         need(o.fps >= 1 && o.fps <= f.maxFps, `${o.fps} images/s hors de screen.frames (${f.maxFps} au plus)`);
         need(f.formats.includes(o.format), `format « ${o.format} » non déclaré (${f.formats.join(", ")})`);
-        return { type, width: o.width, height: o.height, fps: o.fps, format: o.format };
+        need(o.bitrate === undefined || (Number.isInteger(o.bitrate) && o.bitrate >= 100_000 && o.bitrate <= 8_000_000), "« bitrate » : de 100 000 à 8 000 000 bit/s");
+        const ins = ["left", "top", "right", "bottom"].map((k) => o.insets?.[k] ?? 0);
+        need(ins.every((v) => Number.isInteger(v) && v >= 0) && o.width - ins[0] - ins[2] >= 16 && o.height - ins[1] - ins[3] >= 16, "« insets » : marges positives, zone utile de 16 × 16 au moins");
+        return { type, width: o.width, height: o.height, fps: o.fps, format: o.format, ...(o.bitrate ? { bitrate: o.bitrate } : {}), ...(o.insets ? { insets: o.insets } : {}) };
       }
       case "joystick": need(JOYSTICK.includes(o.command), `commande inconnue : « ${o.command} » (${JOYSTICK.join(", ")})`); return { type, command: o.command };
       case "command":

@@ -150,7 +150,7 @@ Disponible : JavaScript standard (`Math`, `JSON`, `Date`, `BigInt`, `TextEncoder
 | `{type:'inspect', sdp?}` | Fiche de l'appareil (événement `device`) ; `sdp: true` relit ses services sur l'appareil (second `device`) | |
 | `{type:'send', channel, data, host?, port?}` | Envoi (`host`/`port` en UDP) | Adresse IPv4 du réseau de l'écran (diffusion comprise), port déclaré ; 65 507 octets ; 3 000 envois et 4 Mo par seconde |
 | `{type:'close', channel}` | Ferme | 8 liaisons ouvertes au plus |
-| `{type:'frames', width, height, fps, format}` | Demande les images du guidage | Dans `screen.frames` |
+| `{type:'frames', width, height, fps, format, bitrate?, insets?}` | Demande les images du guidage, à cette taille. `bitrate` (bit/s) : par défaut ~0,13 bit par pixel affiché (600 × 1024 à 30 images/s : ~2,4 Mbit/s), jamais moins de 102 kbit/s. `insets` (`left`, `top`, `right`, `bottom`) : bandeaux que l'écran dessine par-dessus ; ils restent noirs, et le guidage comme les cockpits (`display`) dessinent dans le reste. Zone utile plus haute que large : mise en page portrait (manœuvre, distance et rue en haut, carte sur toute la hauteur, arrivée et limitation en bas ; vitesse seulement sans `insets`, l'écran l'affichant alors lui-même) | Dans `screen.frames` ; `bitrate` de 100 000 à 8 000 000 ; zone utile de 16 × 16 au moins |
 | `{type:'frames', stop:true}` | Plus d'images | |
 | `{type:'joystick', command}` | Commande de DashLink depuis le joystick de la moto | `ZOOM_IN`, `ZOOM_OUT`, `RECENTER`, `VOLUME_UP`, `VOLUME_DOWN`, `MUTE`, `START_NAVIGATION`, `STOP_NAVIGATION`, `ANSWER_CALL`, `START_MUSIC`, `NAVIGATION_NOTIFICATION`, `REMOVE_WAYPOINT`, `ROADSIDE_ASSISTANCE` |
 | `{type:'status', connected, text}` | État montré au motard | 80 caractères |

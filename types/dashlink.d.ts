@@ -113,7 +113,8 @@ type DashLinkAction =
   | { type: "inspect"; sdp?: boolean }
   | { type: "send"; channel: string; data: Uint8Array; host?: string; port?: number }   // host et port : UDP seulement
   | { type: "close"; channel: string }
-  | { type: "frames"; width: number; height: number; fps: number; format: "h264" | "rgba" | "jpeg" } | { type: "frames"; stop: true }
+  /** `bitrate` : bit/s (100 000 à 8 000 000 ; par défaut selon la taille). `insets` : bandeaux de l'écran, laissés noirs ; le guidage et les cockpits dessinent dans le reste. */
+  | { type: "frames"; width: number; height: number; fps: number; format: "h264" | "rgba" | "jpeg"; bitrate?: number; insets?: { left?: number; top?: number; right?: number; bottom?: number } } | { type: "frames"; stop: true }
   | { type: "joystick"; command: JoystickCommand }
   | { type: "status"; connected: boolean; text: string }
   | ({ type: "bikeData" } & BikeData)

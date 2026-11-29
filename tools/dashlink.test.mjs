@@ -125,6 +125,13 @@ test("contrat 2 : règles de l'écoute TCP, du diagnostic BLE et de l'arrêt", (
   assert.equal(one({ type: "open", channel: "ctl", kind: "tcp", server: true, localPort: 17818 }).server, true);
   assert.match(new Broker(manifest({ ...KOVE_MANIFEST, api: 1 }), [], bike).handle([{ type: "open", channel: "c", kind: "tcp", server: true, localPort: 17818 }], 0).refused[0], /contrat 2/);
   assert.match(new Broker(m, [], { bluetooth: "00:11:22:33:44:55" }).handle([{ type: "open", channel: "c", kind: "tcp", server: true, localPort: 17818 }], 0).refused[0], /network/);
+  // Images : débit et bandeaux de l'écran.
+  const mf = manifest({ ...KOVE_MANIFEST, screen: { ...KOVE_MANIFEST.screen, frames: { maxWidth: 1024, maxHeight: 1024, maxFps: 30, formats: ["h264"] } } });
+  const bf = new Broker(mf, [], bike);
+  const fr = (x) => { const r = bf.handle([{ type: "frames", width: 600, height: 1024, fps: 30, format: "h264", ...x }], 0); return r.ok[0] ?? r.refused[0]; };
+  assert.deepEqual(fr({ bitrate: 3_000_000, insets: { top: 115, bottom: 91 } }).insets, { top: 115, bottom: 91 });
+  assert.match(fr({ bitrate: 50_000_000 }), /bitrate/);
+  assert.match(fr({ insets: { top: 600, bottom: 500 } }), /insets/);
   // inspect accepté avec un manifeste seulement BLE.
   const ble = manifest({ ...KOVE_MANIFEST, screen: { main: "moto.js", bluetooth: { ble: { [SVC]: [CHR] } } } });
   assert.equal(new Broker(ble, [], { bluetooth: "00:11:22:33:44:55" }).handle([{ type: "inspect" }], 0).ok[0].type, "inspect");
