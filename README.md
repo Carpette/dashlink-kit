@@ -157,7 +157,7 @@ curl -X POST --data-binary @org.toi.mon-module-1.0.0.dlx \
 
 Tu reçois un numéro de dépôt ; `GET /modules/submissions/<numéro>` donne l'état (`pending`, `approved`,
 `rejected` avec le motif). L'équipe DashLink **relit tout le code**, puis le signe : seuls les modules signés
-s'installent. Les motards le trouvent dans Réglages › Appli › Modules, avec la liste de ce qu'il pourra voir et
+s'installent. Les motards le trouvent dans Moto › Modules, avec la liste de ce qu'il pourra voir et
 faire, et l'acceptent ou non.
 
 - **Garde ta clé de module** : elle prouve que l'id est à toi. Les versions suivantes doivent présenter la même
