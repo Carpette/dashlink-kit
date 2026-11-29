@@ -6,7 +6,9 @@
 // ---- événements reçus par onEvent ------------------------------------------------------------
 
 /** Premier événement. `bike` : seulement pour un pilote d'écran (le réseau et l'appareil choisis par le motard). */
-interface StartEvent { type: "start"; api: 1 | 2; permissions: Permission[];
+/** Valeurs des réglages déclarés au manifeste (`settings`), par identifiant. */
+type SettingValues = Record<string, boolean | number | string>;
+interface StartEvent { type: "start"; api: 1 | 2; permissions: Permission[]; settings: SettingValues;
   bike?: { bluetooth: boolean; address?: string; prefix?: number; broadcast?: string; gateway?: string; ssid?: string } }
 /** Données du trajet, environ chaque seconde. Seulement les champs couverts par les permissions accordées. */
 interface RideEvent {
@@ -57,6 +59,8 @@ interface StopEvent { type: "stop" }
 /** `host`/`port` : l'écran qui s'est connecté à une écoute TCP (`server: true`, api 2). */
 interface OpenedEvent { type: "opened"; channel: string; host?: string; port?: number }
 /** Api 2 : Wi-Fi de la moto rejoint (ou perdu) après le démarrage, quand le module déclare aussi le Bluetooth. */
+/** Le motard a changé un réglage : toutes les valeurs. */
+interface SettingsEvent { type: "settings"; settings: SettingValues }
 interface NetworkEvent { type: "network"; joined: boolean; address?: string; prefix?: number; broadcast?: string; gateway?: string; ssid?: string }
 interface ClosedEvent {
   type: "closed"; channel: string; error?: string;
@@ -87,7 +91,7 @@ interface DisplayEvent { type: "display"; phone: boolean; bike: { width: number;
 /** Bouton du guidon. */
 interface ButtonEvent { type: "button"; command: JoystickCommand }
 
-type DashLinkEvent = StartEvent | RideEvent | TimerEvent | RefusedEvent | StopEvent | OpenedEvent | ClosedEvent | RecvEvent | FrameEvent | TapEvent | DisplayEvent | ButtonEvent | BondEvent | DeviceEvent | BleEvent | NetworkEvent;
+type DashLinkEvent = StartEvent | RideEvent | TimerEvent | RefusedEvent | StopEvent | OpenedEvent | ClosedEvent | RecvEvent | FrameEvent | TapEvent | DisplayEvent | ButtonEvent | BondEvent | DeviceEvent | BleEvent | NetworkEvent | SettingsEvent;
 type Permission = "ride" | "guidance" | "position" | "voice" | "report" | "group" | "hazards" | "weather" | "stops" | "terrain" | "trip" | "media" | "contest" | "bikeData";
 
 // ---- actions renvoyées -------------------------------------------------------------------------

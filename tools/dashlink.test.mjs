@@ -213,3 +213,20 @@ test("contrat 2 : QR code de l'écran (screen.detect.qr), mêmes lectures que l'
   fs.writeFileSync(path.join(dir, "moto.js"), "globalThis.dashlinkModule = { onEvent() { return []; } };");
   assert.match(run("qr", dir, "CQKY_123456789&12345678&ap=1"), /Wi-Fi « CQKY_123456789 », mot de passe de 8 caractères.*\n.*sous le nom « CQKY_123456789 »/);
 });
+
+test("réglages du module : validation et valeurs données au module", () => {
+  const { settingValues } = KIT;
+  const base = { api: 2, id: "org.test.r", name: "R", version: "1.0.0", author: "T", screen: { main: "moto.js", wifi: { udp: [2000] } } };
+  const m = manifest({ ...base, settings: [
+    { id: "bitrate", label: "Netteté", type: "choice", default: 3000000, options: [{ value: 1500000, label: "Économe" }, { value: 3000000, label: "Normale" }] },
+    { id: "fps", label: "Images par seconde", type: "number", default: 10, min: 4, max: 30, unit: "i/s" },
+    { id: "beat", label: "Battement", type: "toggle", default: true }] });
+  assert.deepEqual(settingValues(m), { bitrate: 3000000, fps: 10, beat: true });
+  assert.deepEqual(settingValues(m, { bitrate: 1500000, fps: 40, beat: "oui", autre: 1 }), { bitrate: 1500000, fps: 10, beat: true });
+  const bad = (settings, re) => assert.throws(() => manifest({ ...base, settings }), re);
+  bad([{ id: "fps", label: "x", type: "number", default: 40, min: 4, max: 30 }], /default/);
+  bad([{ id: "c", label: "x", type: "choice", default: "z", options: [{ value: "a", label: "A" }, { value: "b", label: "B" }] }], /default/);
+  bad([{ id: "t", label: "x", type: "toggle", default: 1 }], /true ou false/);
+  bad([{ id: "t", label: "x", type: "text", default: "" }], /toggle, number ou choice/);
+  bad([{ id: "t", label: "x", type: "toggle", default: true }, { id: "t", label: "y", type: "toggle", default: false }], /double/);
+});

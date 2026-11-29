@@ -4,7 +4,8 @@
  *
  *   node tools/dashlink.mjs check   <dossier>                 vérifie le manifeste, les fichiers, la syntaxe
  *   node tools/dashlink.mjs pack    <dossier> [sortie.dlx]    fabrique le paquet à déposer au catalogue
- *   node tools/dashlink.mjs replay  <dossier> <capture.txt>   rejoue une capture face à ton pilote d'écran
+ *   node tools/dashlink.mjs replay  <dossier> <capture.txt> [--reglages '{"fps":12}']
+ *                                                           rejoue une capture face à ton pilote d'écran
  *   node tools/dashlink.mjs cockpit <dossier> [--port 8090] [--taille 526x300]
  *                                                           aperçu de ton cockpit (téléphone et écran de la moto)
  *   node tools/dashlink.mjs diff    <capture1> <capture2> [--depuis <hex>] [--paquets 40]
@@ -133,7 +134,52 @@ function manifestOf(files) {
     cockpit = { main: o.cockpit.main, script: o.cockpit.script ?? null, bike: o.cockpit.bike ?? null };
   }
   if (!screen && !cockpit) fail("le module doit déclarer « screen », « cockpit », ou les deux");
-  return { ...o, permissions: [...new Set(perms)], screen, cockpit };
+  return { ...o, permissions: [...new Set(perms)], screen, cockpit, settings: settingsOf(o.settings) };
+}
+
+// ---- Réglages proposés au motard (settings) : mêmes règles que ModuleManifest.Setting ----------------------
+
+const norm = (v) => (typeof v === "string" || (typeof v === "number" && Number.isFinite(v)) ? v : undefined);
+function accept(st, v) {
+  if (st.type === "toggle") return typeof v === "boolean" ? v : undefined;
+  if (st.type === "number") return typeof v === "number" && v >= st.min && v <= st.max ? v : undefined;
+  return st.options.some((o) => o.value === norm(v)) ? v : undefined;
+}
+function settingsOf(a) {
+  if (a === undefined) return [];
+  if (!Array.isArray(a) || a.length > 12) fail("« settings » : tableau de 12 réglages au plus");
+  const ids = new Set();
+  return a.map((o, k) => {
+    const id = o?.id ?? "", w = `settings.${id}`;
+    if (!/^[a-zA-Z][a-zA-Z0-9_]{0,31}$/.test(id)) fail(`« settings[${k}].id » : lettres, chiffres et _, 32 caractères au plus`);
+    if (ids.has(id)) fail("« settings » : identifiants en double"); ids.add(id);
+    const label = String(o.label ?? "").trim(), help = String(o.help ?? "").trim();
+    if (label.length < 1 || label.length > 40) fail(`« ${w}.label » : de 1 à 40 caractères`);
+    if (help.length > 120) fail(`« ${w}.help » : 120 caractères au plus`);
+    const st = { id, label, help, type: o.type };
+    if (o.type === "number") {
+      const step = o.step ?? 1, unit = String(o.unit ?? "").trim();
+      if (typeof o.min !== "number" || typeof o.max !== "number" || !(o.min < o.max)) fail(`« ${w} » : min et max, min plus petit que max`);
+      if (!(step > 0) || (o.max - o.min) / step > 1000) fail(`« ${w}.step » : positif, 1 000 crans au plus`);
+      if (unit.length > 10) fail(`« ${w}.unit » : 10 caractères au plus`);
+      Object.assign(st, { min: o.min, max: o.max, step, unit });
+    } else if (o.type === "choice") {
+      if (!Array.isArray(o.options) || o.options.length < 2 || o.options.length > 8) fail(`« ${w}.options » : de 2 à 8 choix`);
+      st.options = o.options.map((c, i) => {
+        const t = String(c?.label ?? "").trim();
+        if (norm(c?.value) === undefined || t.length < 1 || t.length > 30) fail(`« ${w}.options[${i}] » : value (texte ou nombre) et label (1 à 30 caractères)`);
+        return { value: c.value, label: t };
+      });
+      if (new Set(st.options.map((c) => c.value)).size !== st.options.length) fail(`« ${w}.options » : valeurs en double`);
+    } else if (o.type !== "toggle") fail(`« ${w}.type » : toggle, number ou choice`);
+    if (accept(st, o.default) === undefined) fail(`« ${w}.default » : ${o.type === "toggle" ? "true ou false" : o.type === "number" ? `nombre entre ${o.min} et ${o.max}` : "une des valeurs de options"}`);
+    st.default = o.default;
+    return st;
+  });
+}
+/** Valeurs données au module (`start.settings`, événement `settings`) : celles choisies si valides, sinon les défauts. */
+function settingValues(m, chosen = {}) {
+  return Object.fromEntries(m.settings.map((st) => [st.id, accept(st, chosen?.[st.id]) ?? st.default]));
 }
 
 // ---- QR code de l'écran (contrat 2, screen.detect.qr) : mêmes règles que ModuleManifest.Qr ----------------
@@ -696,7 +742,7 @@ function replay(dir, capFile, opts) {
   const listening = new Set();
   let refusedN = 0, frames = null, failure = null, peerPort = 40000;
   const broadcast = address.replace(/\.\d+$/, ".255");
-  queue.push({ type: "start", api: m.api, permissions: granted,
+  queue.push({ type: "start", api: m.api, permissions: granted, settings: settingValues(m, opts.settings),
     bike: { bluetooth: !!bike.bluetooth, ...(bike.wifi ? { address, prefix: 24, broadcast, gateway } : {}), ssid: bike.ssid } });
   const flush = (stopping = false) => {
     while (queue.length && !failure) {
@@ -841,7 +887,7 @@ function cockpit(dir, port, bikeSize) {
       if (c.m.cockpit.bike) push({ op: "html", html: files.get(c.m.cockpit.bike).toString("utf8"), display: "bike" });
       box = c.m.cockpit.script ? new Sandbox(files.get(c.m.cockpit.script).toString("utf8"), c.m.cockpit.script, (l) => say("⚠ " + l)) : null;
       say(`${c.m.name} ${c.m.version} chargé · permissions : ${granted.join(", ") || "aucune"}${c.m.cockpit.bike ? ` · écran de la moto ${bikeSize.w}×${bikeSize.h}` : ""}`);
-      run([{ type: "start", api: 1, permissions: granted },
+      run([{ type: "start", api: 1, permissions: granted, settings: settingValues(c.m) },
         { type: "display", phone: true, bike: c.m.cockpit.bike ? { width: bikeSize.w, height: bikeSize.h } : null }]);
     } catch (e) { box = null; say("✖ " + e.message); }
   };
@@ -910,12 +956,12 @@ button{margin:8px 6px 0 0;padding:6px 10px;border-radius:8px;border:1px solid #4
 
 // ---- ligne de commande -----------------------------------------------------------------------
 
-export { Broker, Sandbox, check, manifestOf, consentLines, parseCapture, readQr };
+export { Broker, Sandbox, check, manifestOf, consentLines, parseCapture, readQr, settingValues };
 
 // Lancé en ligne de commande seulement (importé par un test : les fonctions ci-dessus, sans rien exécuter).
 const main = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 const [cmd, dir, ...rest] = main ? process.argv.slice(2) : [];
-const usage = () => { console.log(fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(2, 19).map((l) => l.replace(/^ \* ?/, "")).join("\n")); process.exit(2); };
+const usage = () => { console.log(fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(2, 20).map((l) => l.replace(/^ \* ?/, "")).join("\n")); process.exit(2); };
 if (main && (!cmd || !dir)) usage();
 if (main) try {
   if (cmd === "check") {
@@ -923,6 +969,7 @@ if (main) try {
     console.log(`✓ ${m.name} ${m.version} (${m.id}) de ${m.author} : ${files.size} fichiers, ${(total / 1024).toFixed(0)} Ko`);
     console.log(`  ${[m.screen && "pilote d'écran", m.cockpit && ("cockpit" + (m.cockpit.bike ? " (téléphone et écran de la moto)" : ""))].filter(Boolean).join(" + ")}`);
     console.log("  Ce que le motard verra avant d'installer :\n" + (consentLines(m).map((l) => "   • " + l).join("\n") || "   • Aucun accès à ses données"));
+    for (const st of m.settings) console.log(`  Réglage « ${st.label} » (${st.id}) : ${st.type}, défaut ${JSON.stringify(st.default)}`);
     for (const w of warn) console.log("  ⚠ " + w);
   } else if (cmd === "pack") {
     const { m, files } = check(dir);
@@ -933,7 +980,10 @@ if (main) try {
     console.log(`✓ ${out} (${(z.length / 1024).toFixed(0)} Ko, sha256 ${crypto.createHash("sha256").update(z).digest("hex")})`);
   } else if (cmd === "replay") {
     if (!rest[0]) usage();
-    process.exitCode = replay(dir, rest[0], { quiet: rest.includes("--quiet"), full: rest.includes("--full") });
+    const r = rest.indexOf("--reglages");
+    let settings = {};
+    if (r >= 0) try { settings = JSON.parse(rest[r + 1]); } catch { fail("--reglages : objet JSON, ex. '{\"fps\":12}'"); }
+    process.exitCode = replay(dir, rest[0], { quiet: rest.includes("--quiet"), full: rest.includes("--full"), settings });
   } else if (cmd === "import") {
     if (!rest[0]) usage();
     const i = rest.indexOf("--ecran");

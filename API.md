@@ -23,7 +23,14 @@ Types exacts : [types/dashlink.d.ts](types/dashlink.d.ts). Guide pas à pas : [R
     "bluetooth": { "rfcomm": ["00001101-0000-1000-8000-00805f9b34fb"], "channels": [1] },
     "frames": { "maxWidth": 800, "maxHeight": 480, "maxFps": 10, "formats": ["h264"] }
   },
-  "cockpit": { "main": "index.html", "script": "logique.js", "bike": "moto.html" }
+  "cockpit": { "main": "index.html", "script": "logique.js", "bike": "moto.html" },
+  "settings": [
+    { "id": "bitrate", "label": "Netteté de l'image", "type": "choice", "default": 3000000,
+      "options": [{ "value": 1500000, "label": "Économe" }, { "value": 3000000, "label": "Normale" }, { "value": 6000000, "label": "Très nette" }] },
+    { "id": "fps", "label": "Images par seconde", "type": "number", "default": 15, "min": 5, "max": 30, "step": 5, "unit": "i/s",
+      "help": "Plus d'images, plus de batterie et de Wi-Fi." },
+    { "id": "keepAwake", "label": "Garder l'écran éveillé", "type": "toggle", "default": true }
+  ]
 }
 ```
 
@@ -39,6 +46,7 @@ Types exacts : [types/dashlink.d.ts](types/dashlink.d.ts). Guide pas à pas : [R
 | `screen.detect.qr` | Api 2 : format du QR code de connexion affiché par l'écran ; DashLink le lit et règle le Wi-Fi (et l'appareil Bluetooth) sans saisie. Voir « QR code de l'écran » |
 | `screen.frames` | Images du guidage : 16 à 1920 pixels de côté, 1 à 30 images/s, formats `h264`, `rgba`, `jpeg` |
 | `cockpit` | Cockpit : `main` (HTML du téléphone, sans script), `script` (logique, facultatif), `bike` (HTML pour l'écran de la moto, facultatif) |
+| `settings` | Réglages proposés au motard, 12 au plus, avec ta valeur par défaut. DashLink dessine la page (Moto › Modules › Réglages du module, et l'Atelier). `id` : lettres, chiffres et `_` ; `label` : 40 caractères ; `help` : 120 caractères, facultatif. `type` : `toggle` (`default` vrai ou faux), `number` (`min`, `max`, `step` facultatif, 1 000 crans au plus, `unit` facultatif) ou `choice` (`options` : 2 à 8 `{ value, label }`, `value` texte ou nombre). Les valeurs arrivent dans `start.settings`, puis dans l'événement `settings` à chaque changement. Aucun accès en plus, rien de secret (le mot de passe Wi-Fi reste chez DashLink), et tes plafonds restent ceux du manifeste : un débit ou une taille d'image hors limites est refusé comme toujours |
 
 Un module peut déclarer `screen`, `cockpit`, ou les deux (deux scripts séparés, qui ne se parlent pas).
 
@@ -83,7 +91,8 @@ Disponible : JavaScript standard (`Math`, `JSON`, `Date`, `BigInt`, `TextEncoder
 
 | `type` | Champs | Quand |
 |---|---|---|
-| `start` | `api`, `permissions`, `bike` | Au lancement. `bike` (pilote d'écran) : `address`, `prefix`, `broadcast`, `gateway` (souvent l'écran), `ssid`, `bluetooth` |
+| `start` | `api`, `permissions`, `settings`, `bike` | Au lancement. `settings` : `{ id: valeur }` pour chaque réglage du manifeste (choix du motard, sinon ta valeur par défaut). `bike` (pilote d'écran) : `address`, `prefix`, `broadcast`, `gateway` (souvent l'écran), `ssid`, `bluetooth` |
+| `settings` | `settings` | Le motard a changé un réglage, même en roulant : toutes les valeurs, comme dans `start`. À toi de les appliquer (nouvelle demande `frames`, rythme d'une minuterie…) |
 | `ride` | voir ci-dessous | Environ chaque seconde |
 | `timer` | `id` | Échéance d'une minuterie |
 | `refused` | `reasons` | Actions du lot précédent refusées, avec la raison |
@@ -95,7 +104,7 @@ Disponible : JavaScript standard (`Math`, `JSON`, `Date`, `BigInt`, `TextEncoder
 | `bond` | `state`, `previous`, `reason?`, `error?` | Appairage Bluetooth : `none`, `bonding`, `bonded` (après `pair`, ou quand il change) |
 | `device` | `address`, `name`, `bond`, `deviceType`, `majorClass?`, `deviceClass?`, `uuids`, `sdp?`, `adapterOn?`, `error?` | Fiche de l'appareil Bluetooth choisi (après `inspect`) ; `sdp: true` quand ses services viennent d'être relus sur l'appareil |
 | `recv` | `channel`, `data`, `host?`, `port?`, `service?`, `characteristic?` | Données reçues de l'écran (BLE : notification ou indication de cette caractéristique) |
-| `frame` | `format`, `width`, `height`, `key`, `pts` (µs), `data` | Image du guidage (après `frames`). Seule la plus récente attend : tu ne prends jamais de retard |
+| `frame` | `format`, `width`, `height`, `key`, `pts` (µs), `data` | Image du guidage (après `frames`). Seule la plus récente attend : tu ne prends jamais de retard. Jusqu'à 10 images neuves par seconde (position estimée entre deux mesures GPS, en roulant) ; au-delà de ce que tu demandes en `fps`, la dernière est répétée |
 | `tap` | `id` | Appui sur un élément `data-tap="id"` (cockpit, téléphone seulement) |
 | `display` | `phone`, `bike` | Affichages ouverts du cockpit : `phone` (vrai ou faux), `bike` (`{width, height}` ou `null`). Envoyé à chaque changement |
 | `button` | `command` | Bouton du guidon (joystick de la moto), mêmes noms que l'action `joystick` (cockpit) |
