@@ -117,6 +117,13 @@ function manifestOf(files) {
     if (s.detect) for (const key of ["bluetoothName", "wifiName"]) for (const n of s.detect[key] ?? []) if (String(n).trim().length < 2 || String(n).trim().length > 32) fail(`« screen.detect.${key} » : 2 à 32 caractères`);
     for (const u of s.detect?.service ?? []) if (!UUID.test(u)) fail(`« screen.detect.service » : UUID invalide « ${u} »`);
     if (s.detect?.qr) screen.qr = qrOf(s.detect.qr, o.api);
+    // Onglet dans Écran de la moto : mêmes règles que ModuleManifest (BRAND, BUILT_IN_TABS).
+    if (s.brand !== undefined) {
+      const b = String(s.brand).trim();
+      if (!/^[\p{L}\p{N}][\p{L}\p{N} -]{0,11}$/u.test(b)) fail("« screen.brand » : 1 à 12 lettres, chiffres, espaces ou tirets (ex. Kove)");
+      if (["aucun", "royal enfield", "bmw"].includes(b.toLowerCase())) fail(`« screen.brand » : « ${b} » est déjà un choix de DashLink`);
+      screen.brand = b;
+    }
     if (screen.channels.size > 8 || ![...screen.channels].every((c) => Number.isInteger(c) && c >= 1 && c <= 30)) fail("« screen.bluetooth.channels » : 8 canaux au plus, de 1 à 30");
     if (s.frames) {
       const f = s.frames;
@@ -968,6 +975,7 @@ if (main) try {
     const { m, files, total, warn } = check(dir);
     console.log(`✓ ${m.name} ${m.version} (${m.id}) de ${m.author} : ${files.size} fichiers, ${(total / 1024).toFixed(0)} Ko`);
     console.log(`  ${[m.screen && "pilote d'écran", m.cockpit && ("cockpit" + (m.cockpit.bike ? " (téléphone et écran de la moto)" : ""))].filter(Boolean).join(" + ")}`);
+    if (m.screen) console.log(`  Onglet dans Moto › Écran de la moto : « ${m.screen.brand ?? m.name.split(" (")[0].trim()} »`);
     console.log("  Ce que le motard verra avant d'installer :\n" + (consentLines(m).map((l) => "   • " + l).join("\n") || "   • Aucun accès à ses données"));
     for (const st of m.settings) console.log(`  Réglage « ${st.label} » (${st.id}) : ${st.type}, défaut ${JSON.stringify(st.default)}`);
     for (const w of warn) console.log("  ⚠ " + w);

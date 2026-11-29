@@ -5,7 +5,8 @@
  *
  * Commandes : UDP, téléphone → écran port 2000, écran → téléphone port 2002 (trames « K1G » en TLV).
  * Appairage : demande de clé → l'écran publie sa clé RSA → clé de session chiffrée RSA → acceptation.
- * Vidéo : H.264 (fourni par DashLink, 526 × 300, 4 images/s) découpé en RTP vers l'écran, port 5000.
+ * Vidéo : H.264 (fourni par DashLink, 526 × 300, 4 images/s par défaut) découpé en RTP vers l'écran, port 5000.
+ * Réglages du motard (api 2) : images par seconde et netteté, appliqués même en roulant.
  */
 'use strict';
 
@@ -101,6 +102,23 @@ const S = {
 };
 let out = [];
 
+/** Réglages du motard (manifest.json › settings) ; ces valeurs servent si DashLink n'en donne pas. */
+const CFG = { fps: 4, bitrate: 0 };
+function framesRequest() {
+  const a = { type: 'frames', width: 526, height: 300, fps: CFG.fps, format: 'h264' };
+  if (CFG.bitrate > 0) a.bitrate = CFG.bitrate; // 0 : débit choisi par DashLink
+  return a;
+}
+/** Applique les réglages ; écran appairé et demande changée : nouvelle demande d'images. */
+function applySettings(s) {
+  if (!s) return;
+  const before = JSON.stringify(framesRequest());
+  if (typeof s.fps === 'number') CFG.fps = Math.min(10, Math.max(1, Math.round(s.fps)));
+  if (typeof s.bitrate === 'number') CFG.bitrate = s.bitrate > 0 ? Math.min(8000000, Math.max(100000, Math.round(s.bitrate))) : 0;
+  const request = framesRequest();
+  if (S.paired && JSON.stringify(request) !== before) { out.push(request); log('réglages : ' + CFG.fps + ' i/s, débit ' + (CFG.bitrate || 'automatique')); }
+}
+
 const log = text => out.push({ type: 'log', text });
 const status = (connected, text) => out.push({ type: 'status', connected, text });
 function send(b, why) {
@@ -168,7 +186,7 @@ function paired() {
   beat();
   // Projection « libre » : notre vidéo occupe l'écran.
   sendSpaced([projection(true), guidanceActive(true)], 60);
-  out.push({ type: 'frames', width: 526, height: 300, fps: 4, format: 'h264' });
+  out.push(framesRequest());
 }
 
 function beat() {
@@ -220,6 +238,7 @@ globalThis.dashlinkModule = {
     for (const e of events) {
       switch (e.type) {
         case 'start':
+          applySettings(e.settings);
           S.bike = e.bike;
           if (!S.bike.gateway) { status(false, 'Wi-Fi de l\'écran sans passerelle'); break; }
           S.ssrc = DashLink.random(4);
@@ -248,6 +267,9 @@ globalThis.dashlinkModule = {
           break;
         case 'frame':
           if (S.paired) sendFrame(e);
+          break;
+        case 'settings':
+          applySettings(e.settings);
           break;
         case 'refused':
           log('refusé par DashLink : ' + e.reasons.join(' | '));

@@ -1,15 +1,68 @@
 {
-  "api": 1,
+  "api": 2,
   "id": "dev.dashlink.tripper",
   "name": "Tripper Dash",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "DashLink",
   "description": "Écran Tripper Dash (Royal Enfield) : Wi-Fi de l'écran, poignée de main RSA, vidéo H.264 en RTP. Module de référence, écrit avec la seule API publique.",
-  "permissions": ["ride"],
+  "permissions": [
+    "ride"
+  ],
   "screen": {
     "main": "moto.js",
-    "wifi": { "udp": [2000, 2002, 5000] },
-    "frames": { "maxWidth": 526, "maxHeight": 300, "maxFps": 4, "formats": ["h264"] },
-    "detect": { "wifiName": ["RE_"] }
-  }
+    "wifi": {
+      "udp": [
+        2000,
+        2002,
+        5000
+      ]
+    },
+    "frames": {
+      "maxWidth": 526,
+      "maxHeight": 300,
+      "maxFps": 10,
+      "formats": [
+        "h264"
+      ]
+    },
+    "detect": {
+      "wifiName": [
+        "RE_"
+      ]
+    }
+  },
+  "settings": [
+    {
+      "id": "fps",
+      "label": "Images par seconde",
+      "type": "number",
+      "default": 4,
+      "min": 4,
+      "max": 10,
+      "step": 2,
+      "unit": "i/s",
+      "help": "4 : validé sur la Himalayan. Plus : guidage plus fluide, mais l'écran doit suivre ; à essayer à l'arrêt."
+    },
+    {
+      "id": "bitrate",
+      "label": "Netteté de l'image",
+      "type": "choice",
+      "default": 0,
+      "options": [
+        {
+          "value": 0,
+          "label": "Automatique"
+        },
+        {
+          "value": 250000,
+          "label": "Nette"
+        },
+        {
+          "value": 500000,
+          "label": "Très nette"
+        }
+      ],
+      "help": "Automatique : environ 100 kbit/s, relevé par DashLink si l'image se dégrade. Nette : 250 kbit/s, très nette : 500."
+    }
+  ]
 }

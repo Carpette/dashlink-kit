@@ -230,3 +230,27 @@ test("réglages du module : validation et valeurs données au module", () => {
   bad([{ id: "t", label: "x", type: "text", default: "" }], /toggle, number ou choice/);
   bad([{ id: "t", label: "x", type: "toggle", default: true }, { id: "t", label: "y", type: "toggle", default: false }], /double/);
 });
+
+test("module Tripper : réglages appliqués au démarrage, puis en roulant", async () => {
+  const vm = await import("node:vm");
+  const ctx = vm.createContext({ DashLink: { random: (n) => new Uint8Array(n).fill(7) } });
+  vm.runInContext(fs.readFileSync(path.join(HERE, "../examples/tripper/moto.js"), "utf8"), ctx);
+  const send = (events) => JSON.parse(JSON.stringify(ctx.dashlinkModule.onEvent(events).filter((a) => a.type === "frames")));
+  const bike = { gateway: "192.168.1.1", broadcast: "192.168.1.255", ssid: "RE_X" };
+  assert.deepEqual(send([{ type: "start", bike, settings: { fps: 6, bitrate: 0 } }]), []);
+  // Acceptation de l'écran (07:01 = 01) : appairé, images demandées avec les réglages du départ.
+  const accept = Uint8Array.from(Buffer.from("0016000200000000020100054b314720000701000101", "hex"));
+  assert.deepEqual(send([{ type: "recv", channel: "rx", data: accept }]).map((a) => [a.fps, a.bitrate ?? null]), [[6, null]]);
+  assert.deepEqual(send([{ type: "settings", settings: { fps: 10, bitrate: 500000 } }]).map((a) => [a.fps, a.bitrate ?? null]), [[10, 500000]]);
+  assert.deepEqual(send([{ type: "settings", settings: { fps: 10, bitrate: 500000 } }]), [], "rien de neuf : pas de nouvelle demande");
+});
+
+test("onglet de l'écran (screen.brand) : mêmes règles que l'appli", () => {
+  const dir = fs.mkdtempSync(path.join(tmp, "brand-"));
+  fs.writeFileSync(path.join(dir, "m.js"), "globalThis.dashlinkModule = { onEvent: () => [] };");
+  const put = (brand) => fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify({ api: 2, id: "a.b.c", name: "Kove (ThinkerRide)", version: "1.0.0", author: "a",
+    screen: { main: "m.js", wifi: { tcp: [17818] }, ...(brand === undefined ? {} : { brand }) } }));
+  put(undefined); assert.match(run("check", dir), /Onglet dans Moto › Écran de la moto : « Kove »/);
+  put("CFMoto 800"); assert.match(run("check", dir), /« CFMoto 800 »/);
+  for (const b of ["⭐ KOVE", "Treize lettres", "BMW", "royal enfield"]) { put(b); assert.throws(() => run("check", dir), undefined, b); }
+});
