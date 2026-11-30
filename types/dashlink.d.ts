@@ -14,7 +14,7 @@ interface StartEvent { type: "start"; api: 1 | 2; permissions: Permission[]; set
 interface RideEvent {
   type: "ride"; bikeLinked: boolean;
   // permission « ride »
-  time?: number; clock?: string; gps?: boolean; night?: boolean; profile?: "ROAD" | "TOURING" | "OFFROAD";
+  time?: number; clock?: string; gps?: boolean; night?: boolean; profile?: "ROAD" | "OFFROAD";
   speedKmh?: number; heading?: number; altitude?: number;
   // permission « position »
   lat?: number; lon?: number;

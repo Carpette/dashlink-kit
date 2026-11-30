@@ -116,7 +116,7 @@ Disponible : JavaScript standard (`Math`, `JSON`, `Date`, `BigInt`, `TextEncoder
 |---|---|---|
 | `bikeLinked` | aucune | Écran de la moto relié |
 | `time`, `clock` | `ride` | Millisecondes depuis 1970 ; heure locale `"HH:MM:SS"` |
-| `gps`, `night`, `profile` | `ride` | GPS valable ; nuit ; `ROAD`, `TOURING` ou `OFFROAD` |
+| `gps`, `night`, `profile` | `ride` | GPS valable ; nuit ; `ROAD` ou `OFFROAD` (le profil Voyage a été fusionné dans Route) |
 | `speedKmh`, `heading`, `altitude` | `ride` | Absents sans GPS. Cap en degrés (0 = nord), altitude en mètres |
 | `lat`, `lon` | `position` | Position exacte |
 | `guidance` | `guidance` | En guidage : `metersToManeuver`, `turnAngle` (−180…180, négatif = gauche), `metersRemaining`, `instruction`, et si connus `thenAngle`, `secondsRemaining`, `speedLimit`, `roundaboutExit`, `offTrackMeters`, `maneuver`, `road`, `ref`, `towards` |

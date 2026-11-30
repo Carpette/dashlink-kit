@@ -1,5 +1,5 @@
 /*
- * Chrono de balade : logique du cockpit (exemple de module DashLink).
+ * Chrono de sortie : logique du cockpit (exemple de module DashLink).
  * Tourne dans le bac à sable : reçoit des événements (start, tap, ride, timer) et renvoie des actions
  * (ui, say, vibrate, timer). Permissions : « ride » (vitesse) et « voice » (annonces).
  */

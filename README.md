@@ -3,7 +3,7 @@
 DashLink guide les motards : carte, guidage sur l'écran de la moto, cockpit sur le téléphone au guidon.
 Avec ce kit, tu peux y ajouter tes idées sans attendre personne :
 
-- **un cockpit** : un écran de plus dans le cockpit du téléphone (chrono, compte-tours de balade, check-list…) ;
+- **un cockpit** : un écran de plus dans le cockpit du téléphone (chrono, compte-tours de sortie, check-list…) ;
 - **un pilote d'écran** : la compatibilité avec l'écran de **ta** moto. Tout le protocole est dans ton module ;
   DashLink lui fournit le réseau de l'écran, les données du trajet et les images du guidage déjà encodées.
 
